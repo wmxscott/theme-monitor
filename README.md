@@ -127,7 +127,15 @@ done
 
 ## How it works
 
-macOS records dark mode in the global preference `AppleInterfaceStyle`: it's `Dark` in dark mode and absent in light mode, and Auto mode updates it as the day goes on. theme-monitor observes that key with key-value observing, so it wakes only when the value changes and uses no CPU in between. When the appearance differs from the last one it wrote, it rewrites the file.
+macOS records dark mode in the global preference `AppleInterfaceStyle`: it's `Dark` in dark mode and absent in light mode, and Auto mode updates it as the day goes on. theme-monitor re-reads that key whenever any of three things tells it to look:
+
+- **Key-value observing** on the preference, which reports a change as it happens.
+- **The `AppleInterfaceThemeChangedNotification` distributed notification**, which macOS broadcasts when the appearance switches.
+- **A re-read every 5 seconds**, as a backstop.
+
+Key-value observing of another process's preferences relies on the preferences daemon, `cfprefsd`, and can stop silently in a process that runs for weeks, for example after the daemon restarts. A long-running service that trusted it alone could get stuck on an old appearance until it was restarted. With three independent sources, a change is noticed at once by whichever fires, and at worst a few seconds later. Each re-read costs next to nothing.
+
+When the appearance differs from the last one it wrote, it rewrites the file, so a change that several sources notice is still written once.
 
 It deliberately doesn't use `NSApp.effectiveAppearance`. On macOS 26 and later that value stops updating for processes without a window, so a background service watching it would miss every change after the first.
 
@@ -154,11 +162,11 @@ The code is split so the parts worth testing don't depend on the real system set
 |---|---|
 | `Appearance.swift` | Maps `AppleInterfaceStyle` to `light` / `dark` |
 | `TriggerFile.swift` | Resolves the default path and writes the file in place |
-| `AppearanceMonitor.swift` | Observes a `UserDefaults` and reports changes |
+| `AppearanceMonitor.swift` | Watches a `UserDefaults` three ways and reports changes |
 | `Command.swift` | Parses arguments |
 | `main.swift` | Wires them to the real global preferences |
 
-The tests point `AppearanceMonitor` at a throwaway `UserDefaults` suite, so they exercise real key-value observing without changing your appearance.
+The tests point `AppearanceMonitor` at a throwaway `UserDefaults` suite, so they exercise real key-value observing without changing your appearance. They post the theme notification to a private `NotificationCenter`, not the system-wide one, and use a short re-read interval.
 
 ## License
 
